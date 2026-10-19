@@ -3,6 +3,11 @@
 All notable changes to this module. Newest version first.
 Older packaged zips are kept in `backups/` and are never deleted.
 
+## 1.8.0 — 2026-10-19
+- Puzzle Locks doors: a new world setting, Doors with a Puzzle Lock, decides what a click does on a locked door that also carries an unsolved puzzle from theripper93's Puzzle Locks module: open the puzzle only (default), ask the player whether to solve the puzzle or pick the lock, or pick the lock and ignore the puzzle. Before, such a door opened both the puzzle and the minigame at once.
+- Puzzle doors in puzzle-only mode are left out of the L hotkey and the API's pickable check; a solved puzzle hands the door back to normal picking.
+- README, info page and settings table updated; Puzzle Locks listed as an optional module.
+
 ## 1.7.2 — 2026-10-03
 - **L** hotkey: when several locks are within reach (your own collar and a friend's, a door and a chest) a small window asks which one to pick, instead of silently taking the nearest. Locks whose window is already open are skipped.
 - "Nothing in reach" warning now mentions items; README explains that **Pick lock** sits in the item sheet's ⋮ header menu.

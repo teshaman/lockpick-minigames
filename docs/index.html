@@ -172,6 +172,7 @@
   <h2>GM features</h2>
   <div class="grid">
     <div class="card"><h3>Door locks</h3><p>Lock a door as usual (right-click its control). With <em>Locked doors are pickable</em> on, every locked door uses the world defaults. Open the wall's config sheet and press <strong>Lock settings…</strong> to give a door its own minigame, tier, key item, attempt limit, cooldown and macros. GMs hold <kbd>Ctrl</kbd> and click a locked door to try its minigame for real.</p></div>
+    <div class="card"><h3>Puzzle Locks doors</h3><p>With theripper93's <em>Puzzle Locks</em> installed, a door that carries an unsolved puzzle follows the world setting <em>Doors with a Puzzle Lock</em>: open the puzzle only (default), ask the player whether to solve the puzzle or pick the lock, or pick the lock and ignore the puzzle. A solved puzzle hands the door back to normal picking.</p></div>
     <div class="card"><h3>Container locks</h3><p>Select a token and press the lock button in its HUD, set <em>Pickable</em> to Yes and press <strong>Lock</strong>. Locked Item Piles containers open their inventory automatically after a successful pick, and Lock / Unlock also lock or unlock the pile.</p></div>
     <div class="card"><h3>Item locks</h3><p>Open an item's sheet (a collar, manacles, a strongbox in a pack) and press the lock button in its header. The wearer, or anyone within reach of the wearer's token, can pick it. On success the item is marked unlocked, unequipped, or removed from the inventory, and the success macro runs.</p></div>
     <div class="card"><h3>Attempts, cooldowns, jamming</h3><p>Per-player attempt limits and failure cooldowns, set globally or per lock. When attempts run out the lock can jam until the GM resets it (or a key is used). The lock settings window shows state, failed attempts, and Lock / Unlock / Reset / Test buttons.</p></div>
@@ -189,6 +190,7 @@
   <table>
     <tr><th>Setting</th><th>What it does</th></tr>
     <tr><td>Locked doors are pickable</td><td>Every locked door can be picked with the world defaults unless its own lock settings say otherwise. Tokens and items must always be configured.</td></tr>
+    <tr><td>Doors with a Puzzle Lock</td><td>With theripper93's Puzzle Locks installed: open the puzzle only (default), ask the player whether to solve the puzzle or pick the lock, or pick the lock and ignore the puzzle. Solved puzzles fall back to normal picking.</td></tr>
     <tr><td>Default minigame</td><td>Used by locks that do not choose their own (random or a specific game).</td></tr>
     <tr><td>Default difficulty</td><td>Tier 1–15 used by locks that do not set their own.</td></tr>
     <tr><td>Interaction distance</td><td>Maximum distance in scene units from the player's token to the lock. 0 disables the check.</td></tr>
@@ -252,7 +254,7 @@ api.demo();           // playground</code></pre>
     <tr><th>Compatibility</th><th></th></tr>
     <tr><td>Foundry VTT</td><td>v13 minimum, verified on v14</td></tr>
     <tr><td>Game system</td><td>Any. dnd5e gets the built-in skill formula; other systems use an attribute path.</td></tr>
-    <tr><td>Optional modules</td><td>lib-wrapper, Item Piles</td></tr>
+    <tr><td>Optional modules</td><td>lib-wrapper, Item Piles, Puzzle Locks</td></tr>
   </table>
 </section>
 
@@ -260,6 +262,7 @@ api.demo();           // playground</code></pre>
   <h2>Changelog</h2>
   <p>The full history is in <a href="https://github.com/teshaman/lockpick-minigames/blob/main/CHANGELOG.md">CHANGELOG.md</a>. Highlights:</p>
   <ul class="feat">
+    <li><strong>1.8.0</strong> — Puzzle Locks doors: open the puzzle, ask the player, or pick the lock.</li>
     <li><strong>1.7.x</strong> — Item locks (collars, manacles, strongboxes), opt-in spectating with a Watch prompt, the window header names the skill that lowered the tier.</li>
     <li><strong>1.6.0</strong> — Live spectator windows, cached drawing layers and a scene frame-rate cap for smoother play.</li>
     <li><strong>1.5.0</strong> — Arcane Lock, the seventh minigame.</li>

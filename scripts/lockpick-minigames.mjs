@@ -46,6 +46,10 @@ function registerSettings() {
   });
 
   reg("doorsDefault", { type: Boolean, default: true });
+  reg("puzzleLocks", {
+    type: String, default: "puzzle",
+    choices: { puzzle: "LPM.Setting.puzzleLocks.Puzzle", ask: "LPM.Setting.puzzleLocks.Ask", pick: "LPM.Setting.puzzleLocks.Pick" }
+  });
   reg("defaultGame", {
     type: String, default: "random",
     choices: Object.fromEntries(["random", ...Object.keys(GAMES)].map(id => [id, `LPM.Game.${id}`]))
@@ -129,8 +133,16 @@ function isLocked(doc) {
   return doc.getFlag(MOD, "locked") === true;
 }
 
+/** Does Puzzle Locks (theripper93) hold an unsolved puzzle on this document? */
+function hasPuzzleLock(doc) {
+  if ( !game.modules.get("puzzle-locks")?.active ) return false;
+  const g = doc?.flags?.["puzzle-locks"]?.general;
+  return !!g?.lockType && g.lockType !== "none" && g.unlocked !== true;
+}
+
 function isPickable(doc) {
   if ( isDoor(doc) && !(doc.door > 0) ) return false;
+  if ( hasPuzzleLock(doc) && S("puzzleLocks") === "puzzle" ) return false;
   return getLock(doc).enabled;
 }
 
@@ -560,8 +572,18 @@ function wrapMethod(path, fn) {
 function wrapInteractions() {
   wrapMethod("foundry.canvas.containers.DoorControl.prototype._onMouseDown", function(wrapped, event) {
     const doc = this.wall?.document;
+    if ( event?.lpmPassthrough ) return wrapped(event);
     if ( event.button === 0 && shouldIntercept(doc) ) {
       event.stopPropagation();
+      if ( hasPuzzleLock(doc) ) {
+        // Puzzle Locks wraps this method too and opens its puzzle for a left click once we return;
+        // the player chose (or the world chose) the pick, so make the click look like something else to it.
+        try { event.button = -1; } catch(e) { /* read-only event: the puzzle may open as well */ }
+        if ( S("puzzleLocks") === "ask" ) {
+          choosePuzzleOrPick(this, doc);
+          return false;
+        }
+      }
       attempt(doc);
       return false;
     }
@@ -627,6 +649,23 @@ async function chooseLock(near) {
   });
   if ( idx === null || idx === undefined || !near[idx] ) return;
   attempt(near[idx].doc);
+}
+
+/** A door carries both a Puzzle Locks puzzle and a pickable lock: let the player choose. */
+async function choosePuzzleOrPick(control, doc) {
+  const choice = await foundry.applications.api.DialogV2.wait({
+    window: { title: docName(doc) },
+    content: `<p>${L("LPM.Puzzle.Hint")}</p>`,
+    buttons: [
+      { action: "puzzle", label: L("LPM.Puzzle.Solve"), icon: "fa-solid fa-puzzle-piece", default: true },
+      { action: "pick", label: L("LPM.Puzzle.Pick"), icon: "fa-solid fa-unlock-keyhole" }
+    ],
+    rejectClose: false
+  });
+  if ( choice === "pick" ) return attempt(doc);
+  if ( choice !== "puzzle" ) return;
+  // Replay the click without our interception: core plays the locked-door cue and Puzzle Locks opens its puzzle.
+  control._onMouseDown({ button: 0, lpmPassthrough: true, stopPropagation() {}, preventDefault() {} });
 }
 
 /* ------------------------------------------------------------------ */
