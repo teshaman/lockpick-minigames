@@ -113,6 +113,7 @@
   "LPM.Notify.NowJammed": "The lock jams! It will not take another pick.",
   "LPM.Notify.ToolBroke": "{name} broke.",
   "LPM.Notify.NothingNear": "No locked door, container or item within reach.",
+  "LPM.Notify.NoAnswer": "The GM's game did not answer, so nothing changed. Try again in a moment.",
   "LPM.Pick.ChooseTitle": "Which lock?",
   "LPM.Pick.ChooseHint": "More than one lock is within reach. Choose the one to work on.",
   "LPM.Pick.ChooseOk": "Pick",

@@ -3,6 +3,13 @@
 All notable changes to this module. Newest version first.
 Older packaged zips are kept in `backups/` and are never deleted.
 
+## 1.9.0 — 2026-12-18
+- GM client validates every pick, key and tool request
+- Reset really clears attempts and cooldowns
+- Spectator stream runs only while someone watches
+- Frame cap no longer sticks; players are told when the GM game does not answer
+- Item Piles rattle hook
+
 ## 1.8.0 — 2026-10-19
 - Puzzle Locks doors: a new world setting, Doors with a Puzzle Lock, decides what a click does on a locked door that also carries an unsolved puzzle from theripper93's Puzzle Locks module: open the puzzle only (default), ask the player whether to solve the puzzle or pick the lock, or pick the lock and ignore the puzzle. Before, such a door opened both the puzzle and the minigame at once.
 - Puzzle doors in puzzle-only mode are left out of the L hotkey and the API's pickable check; a solved puzzle hands the door back to normal picking.

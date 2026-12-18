@@ -85,14 +85,16 @@ export class GamePanel {
 let fpsHolders = 0;
 let fpsSaved = null;
 
+/** @returns {boolean} whether a hold was taken; release only when it was. */
 export function holdCanvasFps() {
   const cap = Number(game.settings.get(MOD, "fpsWhilePicking") ?? 0);
   const ticker = canvas?.app?.ticker;
-  if ( !cap || !ticker ) return;
+  if ( !cap || !ticker ) return false;
   if ( fpsHolders++ === 0 ) {
     fpsSaved = ticker.maxFPS;
     ticker.maxFPS = cap;
   }
+  return true;
 }
 
 export function releaseCanvasFps() {
@@ -153,7 +155,10 @@ export class LockGameApp extends ApplicationV2 {
   }
 
   _onRender() {
-    holdCanvasFps();
+    // A re-render must not take a second frame-cap hold or restart the game.
+    if ( this.lpmStarted ) return;
+    this.lpmStarted = true;
+    this.fpsHeld = holdCanvasFps();
     this.panel.play(this.cfg.gameId, this.cfg.tier, success => {
       if ( this.resolved ) return;
       this.resolved = true;
@@ -165,7 +170,8 @@ export class LockGameApp extends ApplicationV2 {
   }
 
   _onClose() {
-    releaseCanvasFps();
+    if ( this.fpsHeld ) releaseCanvasFps();
+    this.fpsHeld = false;
     const started = this.panel.started;
     this.#stopWatch(null);
     this.panel.stop();
@@ -184,19 +190,39 @@ export class LockGameApp extends ApplicationV2 {
     if ( !g ) return;
     this.watchId = foundry.utils.randomID();
     w.emit({ action: "start", attemptId: this.watchId, gameId: this.cfg.gameId, tier: this.cfg.tier, info: { name: this.cfg.info?.name, actor: w.actorName }, state: g.snapshot(true), hint: g.hintText });
-    let lastHint = g.hintText;
-    this.watchTimer = setInterval(() => {
+    this.watchers = new Set();
+    this.watchHint = g.hintText;
+  }
+
+  /** A spectator opened the watch window: send the whole state once, then stream the changes. */
+  addWatcher(userId) {
+    const w = this.cfg.watch;
+    const g = this.panel.game;
+    if ( !this.watchId || !w?.emit || !g ) return;
+    this.watchers.add(userId);
+    this.watchHint = g.hintText;
+    w.emit({ action: "state", attemptId: this.watchId, state: g.snapshot(true), hint: g.hintText });
+    this.watchTimer ??= setInterval(() => {
       const game = this.panel.game;
       if ( !game ) return;
       const state = game.snapshot(false);
-      const hint = game.hintText !== lastHint ? (lastHint = game.hintText) : undefined;
+      const hint = game.hintText !== this.watchHint ? (this.watchHint = game.hintText) : undefined;
       if ( Object.keys(state).length || hint !== undefined ) w.emit({ action: "state", attemptId: this.watchId, state, hint });
     }, 70);
+  }
+
+  /** The last spectator left: stop streaming until someone watches again. */
+  removeWatcher(userId) {
+    if ( !this.watchers?.delete(userId) || this.watchers.size ) return;
+    clearInterval(this.watchTimer);
+    this.watchTimer = null;
   }
 
   #stopWatch(success) {
     if ( !this.watchId ) return;
     clearInterval(this.watchTimer);
+    this.watchTimer = null;
+    this.watchers?.clear();
     this.cfg.watch?.emit({ action: "end", attemptId: this.watchId, success, state: this.panel.game?.snapshot(false) ?? {} });
     this.watchId = null;
   }
@@ -239,7 +265,9 @@ export class LockWatchApp extends ApplicationV2 {
   }
 
   _onRender() {
-    holdCanvasFps();
+    if ( this.lpmStarted ) return;
+    this.lpmStarted = true;
+    this.fpsHeld = holdCanvasFps();
     const Cls = GAMES[this.msg.gameId];
     if ( !Cls ) return;
     this.panel.howto.textContent = L(`LPM.HowTo.${Cls.id}`);
@@ -264,7 +292,9 @@ export class LockWatchApp extends ApplicationV2 {
   }
 
   _onClose() {
-    releaseCanvasFps();
+    if ( this.fpsHeld ) releaseCanvasFps();
+    this.fpsHeld = false;
+    this.msg.onClose?.();
   }
 
   finish(msg) {
@@ -315,7 +345,7 @@ export class DemoApp extends ApplicationV2 {
   }
 
   _onRender() {
-    holdCanvasFps();
+    if ( !this.fpsHeld ) this.fpsHeld = holdCanvasFps();
   }
 
   static #play() {
@@ -327,7 +357,8 @@ export class DemoApp extends ApplicationV2 {
   }
 
   _onClose() {
-    releaseCanvasFps();
+    if ( this.fpsHeld ) releaseCanvasFps();
+    this.fpsHeld = false;
     this.panel.stop();
   }
 }

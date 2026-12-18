@@ -354,12 +354,16 @@ async function send(data, doc, actor, token) {
     pending.set(msg.requestId, resolve);
     setTimeout(() => { if ( pending.delete(msg.requestId) ) resolve(null); }, 15000);
   });
-  if ( game.users.activeGM?.isSelf ) applyRequest(msg);
+  if ( game.users.activeGM?.isSelf ) applyRequest(msg).catch(err => console.error(`${MOD} | apply failed`, err));
   else game.socket.emit(SOCKET, msg);
   const ack = await wait;
   if ( ack ) onApplied(ack, doc, actor);
+  else ui.notifications.warn(L("LPM.Notify.NoAnswer"));
   return ack;
 }
+
+/** Why the GM's client refused a request, and the message the player gets. */
+const REFUSALS = { jammed: "LPM.Notify.Jammed", attempts: "LPM.Notify.NoAttempts" };
 
 function onApplied(ack, doc, actor) {
   if ( ack.success ) {
@@ -371,6 +375,7 @@ function onApplied(ack, doc, actor) {
       } catch(err) { console.warn(`${MOD} | Item Piles interface`, err); }
     }
   } else {
+    if ( ack.refused ) return ui.notifications.warn(L(REFUSALS[ack.refused] ?? "LPM.Notify.Failed"));
     if ( ack.jammed ) ui.notifications.warn(L("LPM.Notify.NowJammed"));
     else ui.notifications.warn(L("LPM.Notify.Failed"));
     if ( ack.broke ) ui.notifications.warn(F("LPM.Notify.ToolBroke", { name: ack.broke }));
@@ -381,8 +386,29 @@ function onApplied(ack, doc, actor) {
 /*  Applying results (active GM only)                                   */
 /* ------------------------------------------------------------------ */
 
+/** The open attempt window of this client that streams under the given attempt id. */
+function pickingApp(attemptId) {
+  for ( const app of openApps.values() ) if ( app.watchId === attemptId ) return app;
+  return null;
+}
+
+function emitWatch(action, attemptId) {
+  game.socket.emit(SOCKET, { type: "watch", userId: game.user.id, action, attemptId });
+}
+
+/** Close the prompt and the window of an attempt that ended or whose player left. */
+function endWatch(attemptId, msg = {}) {
+  const app = watchApps.get(attemptId);
+  watchApps.delete(attemptId);
+  watchBuffer.delete(attemptId);
+  toastFor(attemptId)?.remove();
+  app?.finish(msg);
+}
+
 function onWatch(msg) {
   if ( msg.userId === game.user.id ) return;
+  if ( msg.action === "join" ) return pickingApp(msg.attemptId)?.addWatcher(msg.userId);
+  if ( msg.action === "leave" ) return pickingApp(msg.attemptId)?.removeWatcher(msg.userId);
   const mode = S("spectate");
   const mine = S("watchMode");
   if ( mode === "off" || (mode === "gm" && !game.user.isGM) || mine === "never" ) return;
@@ -399,15 +425,21 @@ function onWatch(msg) {
     }
     app?.applyState(msg);
   } else if ( msg.action === "end" ) {
-    watchApps.delete(msg.attemptId);
-    watchBuffer.delete(msg.attemptId);
-    toastFor(msg.attemptId)?.remove();
-    app?.finish(msg);
+    endWatch(msg.attemptId, msg);
   }
 }
 
-function onSocket(msg) {
+/** A user disconnected: drop their attempts from the spectators, and them from our stream. */
+function onUserConnected(user, connected) {
+  if ( connected ) return;
+  for ( const [attemptId, buf] of [...watchBuffer] ) if ( buf.msg.userId === user.id ) endWatch(attemptId);
+  for ( const app of openApps.values() ) app.removeWatcher?.(user.id);
+}
+
+function onSocket(msg, senderId) {
   if ( !msg?.type ) return;
+  // Foundry hands the sending user's id to the handler; it cannot be forged like the payload can.
+  if ( typeof senderId === "string" && game.users.get(senderId) ) msg.userId = senderId;
   if ( msg.type === "watch" ) return onWatch(msg);
   if ( msg.type === "applied" ) {
     if ( msg.to !== game.user.id ) return;
@@ -440,16 +472,32 @@ async function applyRequest(msg) {
   let doc = msg.uuid ? await fromUuid(msg.uuid) : null;
   if ( !doc ) doc = msg.docType === "Wall" ? scene?.walls.get(msg.docId) : scene?.tokens.get(msg.docId);
   if ( !doc ) return reply(msg, { success: false });
+  const refuse = why => {
+    console.warn(`${MOD} | refused a ${msg.type} request from ${game.users.get(msg.userId)?.name ?? msg.userId}: ${why}`);
+    return reply(msg, { success: false, refused: why });
+  };
+  // Never trust the sending client: check here everything the player's client checked before the game.
+  if ( msg.type !== "key" && msg.type !== "result" ) return refuse("type");
+  if ( !["Wall", "Token", "Item"].includes(doc.documentName) ) return refuse("document");
+  if ( !isLocked(doc) || !isPickable(doc) ) return refuse("unlocked");
   const lock = getLock(doc);
   const st = getState(doc);
   const user = game.users.get(msg.userId);
+  if ( !user ) return refuse("user");
   const actor = (msg.tokenId ? scene?.tokens.get(msg.tokenId)?.actor : null) ?? game.actors.get(msg.actorId) ?? null;
   const token = msg.tokenId ? scene?.tokens.get(msg.tokenId) : null;
+  if ( !actor ) return refuse("actor");
+  if ( !actor.testUserPermission(user, "OWNER") && user.character?.id !== actor.id ) return refuse("actor");
+  if ( st.jammed ) return refuse("jammed");
+  // A few seconds of slack: the player's clock decided the cooldown was over before the game started.
+  if ( Date.now() + 5000 < (st.cooldownUntil[msg.userId] ?? 0) ) return refuse("cooldown");
+  if ( lock.maxAttempts > 0 && (st.attempts[msg.userId] ?? 0) >= lock.maxAttempts ) return refuse("attempts");
   const ctx = { actor, token: token?.object ?? null, tokenDocument: token, lockDocument: doc, user, lock };
 
   if ( msg.type === "key" ) {
-    const item = actor?.items.get(msg.itemId);
-    if ( !item ) return reply(msg, { success: false });
+    // Only the key this lock names can open it, and only that item may be used up.
+    const item = lock.key ? findKey(actor, lock.key) : null;
+    if ( !item || item.id !== msg.itemId ) return refuse("key");
     if ( lock.consumeKey ) await consume(item);
     const name = docName(doc);
     await unlock(doc, { keepState: false });
@@ -481,8 +529,10 @@ async function applyRequest(msg) {
   await doc.setFlag(MOD, "state", st);
   let broke = null;
   const chance = S("toolBreakChance");
-  if ( chance > 0 && msg.toolItemId && actor ) {
-    const item = actor.items.get(msg.toolItemId);
+  if ( chance > 0 && msg.toolItemId ) {
+    // Only the tool this character would really have used can break.
+    const tool = bestTool(actor);
+    const item = tool?.itemId === msg.toolItemId ? actor.items.get(tool.itemId) : null;
     if ( item && Math.random() * 100 < chance ) {
       broke = item.name;
       await consume(item);
@@ -492,7 +542,7 @@ async function applyRequest(msg) {
   chat(jammed ? "LPM.Chat.Jammed" : "LPM.Chat.Fail", {
     actor: actor?.name ?? user?.name, lock: docName(doc), game: gameLabel(msg.gameId), tier: tierLabel(msg.tier),
     n: st.attempts[msg.userId]
-  }, msg.userId, broke ? F("LPM.Chat.ToolBroke", { name: broke }) : "");
+  }, msg.userId, broke ? F("LPM.Chat.ToolBroke", { name: foundry.utils.escapeHTML(broke) }) : "");
   return reply(msg, { success: false, jammed, broke });
 }
 
@@ -512,15 +562,23 @@ async function unlock(doc, { silent = false, keepState = true } = {}) {
     await doc.update({ ds }, { sound: !silent });
   } else if ( isItem(doc) ) {
     await doc.setFlag(MOD, "locked", false);
-    if ( !keepState ) await doc.setFlag(MOD, "state", { attempts: {}, cooldownUntil: {}, jammed: false });
+    if ( !keepState ) await resetState(doc);
   } else {
-    if ( !keepState ) await doc.setFlag(MOD, "state", { attempts: {}, cooldownUntil: {}, jammed: false });
+    if ( !keepState ) await resetState(doc);
     await doc.setFlag(MOD, "locked", false);
     try {
       const API = game.itempiles?.API;
       if ( API?.isItemPileLocked?.(doc) ) await API.unlockItemPile(doc);
     } catch(err) { console.warn(`${MOD} | Item Piles unlock`, err); }
   }
+}
+
+/**
+ * Forget attempts, cooldowns and the jam. setFlag merges objects, so writing empty ones would
+ * keep every user's old entry; the flag has to be removed.
+ */
+function resetState(doc) {
+  return doc.unsetFlag(MOD, "state");
 }
 
 async function lock(doc) {
@@ -542,14 +600,17 @@ function runMacro(name, scope) {
   if ( !name ) return;
   const macro = game.macros.getName(name);
   if ( !macro ) return console.warn(`${MOD} | macro "${name}" not found`);
-  try { macro.execute(scope); } catch(err) { console.error(`${MOD} | macro "${name}" failed`, err); }
+  const failed = err => console.error(`${MOD} | macro "${name}" failed`, err);
+  try { Promise.resolve(macro.execute(scope)).catch(failed); } catch(err) { failed(err); }
 }
 
 function chat(key, data, userId, extra = "") {
   if ( !S("chat") ) return;
   const whisper = new Set(ChatMessage.getWhisperRecipients("GM").map(u => u.id));
   if ( userId ) whisper.add(userId);
-  const content = `<div class="lpm-chat"><i class="fa-solid fa-unlock-keyhole"></i> ${F(key, data)}${extra ? `<br>${extra}` : ""}</div>`;
+  // Names of actors, items and locks are plain text; the HTML comes from the language file only.
+  const safe = Object.fromEntries(Object.entries(data).map(([k, v]) => [k, foundry.utils.escapeHTML(String(v ?? ""))]));
+  const content = `<div class="lpm-chat"><i class="fa-solid fa-unlock-keyhole"></i> ${F(key, safe)}${extra ? `<br>${extra}` : ""}</div>`;
   ChatMessage.create({ content, whisper: [...whisper], speaker: { alias: L("LPM.Title") } });
 }
 
@@ -770,9 +831,14 @@ function openWatch(attemptId) {
   const buf = watchBuffer.get(attemptId);
   if ( !buf ) return;
   if ( watchApps.get(attemptId)?.rendered ) return watchApps.get(attemptId).bringToFront?.();
-  const w = new LockWatchApp({ ...buf.msg, state: foundry.utils.deepClone(buf.state), hint: buf.hint });
+  const w = new LockWatchApp({
+    ...buf.msg, state: foundry.utils.deepClone(buf.state), hint: buf.hint,
+    onClose: () => emitWatch("leave", attemptId)
+  });
   watchApps.set(attemptId, w);
   w.render(true);
+  // The picking client streams only while somebody watches.
+  emitWatch("join", attemptId);
 }
 /* ------------------------------------------------------------------ */
 
@@ -796,14 +862,18 @@ Hooks.once("ready", () => {
     demo: () => new DemoApp().render(true),
     getLock, getState, isLocked, isPickable, docName,
     setLock: (doc, data) => doc.setFlag(MOD, "lock", data),
-    resetState: doc => doc.setFlag(MOD, "state", { attempts: {}, cooldownUntil: {}, jammed: false }),
+    resetState,
     lock, unlock
   };
   console.log(`${MOD} | ready`);
 });
 
+Hooks.on("userConnected", onUserConnected);
 Hooks.on("renderWallConfig", onRenderWallConfig);
 Hooks.on("renderTokenHUD", onRenderTokenHUD);
 Hooks.on("getHeaderControlsApplicationV2", onHeaderControlsV2);
 Hooks.on("getItemSheetHeaderButtons", onItemSheetButtonsV1);
 Hooks.on("item-piles-preOpenInterface", onItemPilesOpen);
+// A player without permission on the pile actor never reaches Token#_onClickLeft2 (Foundry drops the
+// click); Item Piles catches that click itself, sees a locked pile and rattles it. Catch the rattle too.
+Hooks.on("item-piles-preRattleItemPile", onItemPilesOpen);
